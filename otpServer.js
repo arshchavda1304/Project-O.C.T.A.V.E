@@ -38,16 +38,77 @@ app.use((req, res, next) => {
 // ── In-memory OTP store: { email → { otp, expiresAt } } ─────────────────────
 const otpStore = new Map();
 
-// ── Email Clients (Resend for Prod, Nodemailer fallback for Local) ───────────
-const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+// ── Email Clients (Brevo HTTP API primary, Resend & Nodemailer fallbacks) ────
+const resend = !process.env.BREVO_API_KEY && process.env.RESEND_API_KEY
+  ? new Resend(process.env.RESEND_API_KEY)
+  : null;
 
-const transporter = !resend ? nodemailer.createTransport({
+const transporter = !process.env.BREVO_API_KEY && !resend ? nodemailer.createTransport({
   service: 'gmail',
   auth: {
     user: process.env.SMTP_EMAIL,
     pass: process.env.SMTP_APP_PASSWORD,
   },
 }) : null;
+
+/**
+ * Send a transactional email via Brevo HTTP API, falling back to Resend or Nodemailer.
+ */
+async function sendEmail({ email, subject, htmlContent, text, resendFrom, smtpFrom, label }) {
+  if (process.env.BREVO_API_KEY) {
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': process.env.BREVO_API_KEY,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: JSON.stringify({
+        sender: {
+          name: 'Project O.C.T.A.V.E.',
+          email: process.env.BREVO_SENDER_EMAIL || 'arshchavda13@gmail.com',
+        },
+        to: [{ email }],
+        subject,
+        htmlContent,
+      }),
+    });
+
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => '');
+      throw new Error(`Brevo API error (${response.status}): ${errBody}`);
+    }
+
+    const data = await response.json().catch(() => ({}));
+    console.log(`📧 ${label} sent via Brevo to ${email}`, data?.messageId || '');
+    return;
+  }
+
+  if (resend) {
+    const data = await resend.emails.send({
+      from: resendFrom,
+      to: email,
+      subject,
+      html: htmlContent,
+      text,
+    });
+
+    if (data.error) {
+      throw new Error(`Resend error: ${JSON.stringify(data.error)}`);
+    }
+    console.log(`📧 ${label} sent via Resend to ${email}`, data.data?.id || '');
+    return;
+  }
+
+  const info = await transporter.sendMail({
+    from: smtpFrom,
+    to: email,
+    subject,
+    html: htmlContent,
+    text,
+  });
+  console.log(`📧 ${label} sent via Nodemailer (Local Fallback) to ${email}`, info.messageId);
+}
 
 // ── Google Gen AI Client ─────────────────────────────────────────────────────
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
@@ -73,31 +134,16 @@ app.post('/api/send-otp', async (req, res) => {
   otpStore.set(emailLower, { otp, expiresAt });
 
   try {
-    if (resend) {
-      const data = await resend.emails.send({
-        from: `Project O.C.T.A.V.E. <onboarding@resend.dev>`, // Resend requires a verified domain or onboarding@resend.dev for testing
-        to: emailLower,
-        subject: `Project O.C.T.A.V.E. login code: ${otp}`,
-        html: generateOtpEmail(name, otp, emailLower),
-        text: `Hello ${name},\n\nYour Project O.C.T.A.V.E. verification code is: ${otp}\n\nThis code expires in 5 minutes.\n\nIf you did not request this, please ignore this email.\n\n— Project O.C.T.A.V.E. Security`,
-      });
+    await sendEmail({
+      email: emailLower,
+      subject: `Project O.C.T.A.V.E. login code: ${otp}`,
+      htmlContent: generateOtpEmail(name, otp, emailLower),
+      text: `Hello ${name},\n\nYour Project O.C.T.A.V.E. verification code is: ${otp}\n\nThis code expires in 5 minutes.\n\nIf you did not request this, please ignore this email.\n\n— Project O.C.T.A.V.E. Security`,
+      resendFrom: `Project O.C.T.A.V.E. <onboarding@resend.dev>`,
+      smtpFrom: `"Project O.C.T.A.V.E." <${process.env.SMTP_EMAIL}>`,
+      label: `OTP (OTP: ${otp})`,
+    });
 
-      if (data.error) {
-        console.error('❌ Failed to send OTP email via Resend:', data.error);
-        return res.status(500).json({ success: false, message: 'Failed to send email. Please try again.' });
-      }
-      console.log(`📧 OTP sent via Resend to ${emailLower} (OTP: ${otp})`, data.data?.id);
-    } else {
-      const info = await transporter.sendMail({
-        from: `"Project O.C.T.A.V.E." <${process.env.SMTP_EMAIL}>`,
-        to: emailLower,
-        subject: `Project O.C.T.A.V.E. login code: ${otp}`,
-        html: generateOtpEmail(name, otp, emailLower),
-        text: `Hello ${name},\n\nYour Project O.C.T.A.V.E. verification code is: ${otp}\n\nThis code expires in 5 minutes.\n\nIf you did not request this, please ignore this email.\n\n— Project O.C.T.A.V.E. Security`,
-      });
-      console.log(`📧 OTP sent via Nodemailer (Local Fallback) to ${emailLower} (OTP: ${otp})`, info.messageId);
-    }
-    
     return res.json({ success: true, message: 'OTP sent successfully.' });
   } catch (err) {
     console.error('❌ Failed to send OTP email:', err.message);
@@ -256,30 +302,19 @@ app.post('/api/wander-guard/sos', async (req, res) => {
   console.log(`🚨 URGENT: Patient wandered outside safe zone! [${currentLat}, ${currentLng}]`);
 
   try {
-    if (resend) {
-      const data = await resend.emails.send({
-        from: `Project O.C.T.A.V.E. Safety <onboarding@resend.dev>`,
-        to: req.body.caregiverEmail || process.env.SOS_RECIPIENT_EMAIL || "arshchavda13@gmail.com", // Send to Caregiver's actual email
-        subject: `URGENT: Wander Alert`,
-        text: `URGENT: Patient has wandered outside the 100-meter safe zone. Last known coordinates: ${currentLat}, ${currentLng}`,
-        html: `<h2>🚨 URGENT: Wander Alert</h2><p>Patient has wandered outside the 100-meter safe zone.</p><p><strong>Last known coordinates:</strong> <a href="https://maps.google.com/?q=${currentLat},${currentLng}">${currentLat}, ${currentLng}</a></p><p>Time: ${new Date(timestamp || Date.now()).toLocaleString()}</p>`
-      });
+    const recipient = req.body.caregiverEmail || process.env.SOS_RECIPIENT_EMAIL || 'arshchavda13@gmail.com';
+    const sosHtml = `<h2>🚨 URGENT: Wander Alert</h2><p>Patient has wandered outside the 100-meter safe zone.</p><p><strong>Last known coordinates:</strong> <a href="https://maps.google.com/?q=${currentLat},${currentLng}">${currentLat}, ${currentLng}</a></p><p>Time: ${new Date(timestamp || Date.now()).toLocaleString()}</p>`;
+    const sosText = `URGENT: Patient has wandered outside the 100-meter safe zone. Last known coordinates: ${currentLat}, ${currentLng}`;
 
-      if (data.error) {
-        console.error('❌ Failed to send SOS email via Resend:', data.error);
-        return res.status(500).json({ success: false, message: 'Failed to send SOS email.' });
-      }
-      console.log(`📧 SOS Email sent successfully via Resend (ID: ${data.data?.id})`);
-    } else {
-      const info = await transporter.sendMail({
-        from: `"Project O.C.T.A.V.E. Safety" <${process.env.SMTP_EMAIL}>`,
-        to: req.body.caregiverEmail || process.env.SOS_RECIPIENT_EMAIL || "arshchavda13@gmail.com",
-        subject: `URGENT: Wander Alert`,
-        text: `URGENT: Patient has wandered outside the 100-meter safe zone. Last known coordinates: ${currentLat}, ${currentLng}`,
-        html: `<h2>🚨 URGENT: Wander Alert</h2><p>Patient has wandered outside the 100-meter safe zone.</p><p><strong>Last known coordinates:</strong> <a href="https://maps.google.com/?q=${currentLat},${currentLng}">${currentLat}, ${currentLng}</a></p><p>Time: ${new Date(timestamp || Date.now()).toLocaleString()}</p>`
-      });
-      console.log(`📧 SOS Email sent successfully via Nodemailer (Local Fallback) (ID: ${info.messageId})`);
-    }
+    await sendEmail({
+      email: recipient,
+      subject: 'URGENT: Wander Alert',
+      htmlContent: sosHtml,
+      text: sosText,
+      resendFrom: `Project O.C.T.A.V.E. Safety <onboarding@resend.dev>`,
+      smtpFrom: `"Project O.C.T.A.V.E. Safety" <${process.env.SMTP_EMAIL}>`,
+      label: 'SOS Email',
+    });
 
     return res.json({ success: true, message: 'SOS email sent.' });
   } catch (error) {
