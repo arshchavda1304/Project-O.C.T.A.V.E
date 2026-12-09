@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Webcam from 'react-webcam';
+const TypedWebcam = Webcam as unknown as React.ComponentType<any>;
 import * as faceapi from '@vladmandic/face-api';
 import { Camera, Trash2, Shield, Sparkles } from 'lucide-react';
 
@@ -207,7 +208,7 @@ export const PatientFaceManager: React.FC = () => {
                   Loading AI Models...
                 </div>
               ) : (
-                <Webcam
+                <TypedWebcam
                   ref={webcamRef}
                   audio={false}
                   screenshotFormat="image/jpeg"

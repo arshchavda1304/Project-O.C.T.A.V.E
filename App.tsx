@@ -298,15 +298,20 @@ export default function App() {
   };
 
   // Live telemetry update when patient plays games
-  const handlePatientGameActivity = (patientId: string) => {
+  const handlePatientGameActivity = (patientId: string, isCorrect: boolean = true) => {
     recordOfflineChange();
     setPatients((prev) =>
       prev.map((p) => {
         if (p.id === patientId) {
-          const updatedAccuracy = Math.min(100, p.memoryAccuracy + 1);
+          const updatedAccuracy = isCorrect
+            ? Math.min(100, p.memoryAccuracy + 1)
+            : Math.max(0, p.memoryAccuracy - 1);
           const updatedEngagement = Math.min(100, p.engagementScore + 1);
           const lastScore = p.trend30Days[p.trend30Days.length - 1];
-          const newTrend = [...p.trend30Days.slice(1), Math.min(100, lastScore + 1)];
+          const newTrend = [
+            ...p.trend30Days.slice(1),
+            isCorrect ? Math.min(100, lastScore + 1) : Math.max(0, lastScore - 1),
+          ];
 
           return {
             ...p,
@@ -473,7 +478,7 @@ export default function App() {
           currentUser={currentUser}
           currentPatient={currentPatient}
           familyPhotos={familyPhotos}
-          onGameActivityCompleted={() => handlePatientGameActivity(currentPatient.id)}
+          onGameActivityCompleted={(_moduleName, isCorrect) => handlePatientGameActivity(currentPatient.id, isCorrect)}
           onSignOut={assistingCaregiverUser ? handleReturnToCaregiver : handleSignOut}
           onSwitchRole={handleLoginSuccess}
         />

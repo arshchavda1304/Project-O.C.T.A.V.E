@@ -49,7 +49,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
   const otpServerUrl =
     (typeof import.meta !== 'undefined' && (import.meta as any).env && (import.meta as any).env.VITE_OTP_SERVER_URL) ||
-    'https://o-c-t-a-v-e-otp-backend.onrender.com';
+    'http://127.0.0.1:4001';
 
   // Cooldown countdown timer for OTP resend
   useEffect(() => {

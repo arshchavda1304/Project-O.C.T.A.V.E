@@ -38,7 +38,7 @@ interface PatientPortalProps {
   language: Language;
   familyPhotos: FamilyPhotoItem[];
   patient?: Patient;
-  onGameActivityCompleted?: (module: string) => void;
+  onGameActivityCompleted?: (module: string, isCorrect?: boolean) => void;
 }
 
 export const PatientPortal: React.FC<PatientPortalProps> = ({
@@ -54,7 +54,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
 
   // Photo Quiz State
   const [photoIndex, setPhotoIndex] = useState(0);
-  const [quizFeedback, setQuizFeedback] = useState<string | null>(null);
+  const [quizFeedback, setQuizFeedback] = useState<{ text: string, isCorrect: boolean } | null>(null);
   const [recognizedCount, setRecognizedCount] = useState(0);
 
   // Regional Situation Test State
@@ -109,6 +109,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
   const [isGeneratingScenario, setIsGeneratingScenario] = useState(false);
   const [aiScenarioFeedback, setAiScenarioFeedback] = useState<string | null>(null);
   const [selectedAiChoiceIndex, setSelectedAiChoiceIndex] = useState<number | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   // Reaction Time Tracking
   const [scenarioStartTime, setScenarioStartTime] = useState<number>(0);
@@ -184,19 +185,28 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
     ? `${t.photoQuizPromptPrefix} ${currentPhoto.relation || currentPhoto.name}?`
     : '';
 
-  const handleAnswerPhotoQuiz = (_isYes: boolean) => {
+  const handleAnswerPhotoQuiz = (isYes: boolean) => {
     if (quizFeedback) return; // prevent rapid clicks during feedback timeout
-    playPositiveChime();
-    setQuizFeedback(t.quizCorrectFeedback);
-    setRecognizedCount((prev) => prev + 1);
-    onGameActivityCompleted?.('photo_quiz');
-
-    speakText(t.quizCorrectFeedback, language);
+    
+    if (isYes) {
+      playPositiveChime();
+      const feedbackText = t.quizCorrectFeedback || 'Wonderful! That is correct.';
+      setQuizFeedback({ text: feedbackText, isCorrect: true });
+      setRecognizedCount((prev) => prev + 1);
+      speakText(feedbackText, language);
+    } else {
+      playEncourageChime();
+      const feedbackText = t.situationEncourageFeedback || "That's okay! Let's learn together.";
+      setQuizFeedback({ text: feedbackText, isCorrect: false });
+      speakText(feedbackText, language);
+    }
+    
+    onGameActivityCompleted?.('photo_quiz', isYes);
 
     setTimeout(() => {
       setQuizFeedback(null);
       setPhotoIndex((prev) => familyPhotos.length > 0 ? (prev + 1) % familyPhotos.length : 0);
-    }, 2400);
+    }, 2800);
   };
 
   // Scenario Text — derive translation keys from the scenario id (e.g. "mni-sit-1" → "mniSitPrompt1")
@@ -293,10 +303,11 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
       }, 2800);
     }
 
-    onGameActivityCompleted?.('situation_test');
+    onGameActivityCompleted?.('situation_test', isCorrect);
   };
 
   const handleNextScenario = () => {
+    setAiError(null);
     if (aiScenario) {
       setAiScenario(null);
       setSelectedAiChoiceIndex(null);
@@ -311,6 +322,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
 
   const generateNewScenario = async () => {
     setIsGeneratingScenario(true);
+    setAiError(null);
     setAiScenario(null);
     setSelectedAiChoiceIndex(null);
     setAiScenarioFeedback(null);
@@ -334,9 +346,11 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
         setAiScenario(data.data);
       } else {
         console.error("AI Generation failed", data);
+        setAiError(data?.message || 'Could not generate an AI scenario. Check that otpServer.js is running and GEMINI_API_KEY is set in .env.');
       }
     } catch (err) {
       console.error(err);
+      setAiError('Could not generate an AI scenario. Check that otpServer.js is running and GEMINI_API_KEY is set in .env.');
     } finally {
       setIsGeneratingScenario(false);
     }
@@ -396,7 +410,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
       }, 2800);
     }
 
-    onGameActivityCompleted?.('situation_test');
+    onGameActivityCompleted?.('situation_test', isCorrect);
   };
 
   // Helper for dynamic Lucide icon rendering
@@ -447,7 +461,7 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
         if (nextMatched === initialSymbols.length) {
           setIsGridFinished(true);
           speakText(t.gridCompleteTitle, language);
-          onGameActivityCompleted?.('grid_match');
+          onGameActivityCompleted?.('grid_match', true);
         }
       } else {
         setTimeout(() => {
@@ -700,9 +714,17 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
               </div>
 
               {quizFeedback && (
-                <div className="mb-8 p-5 rounded-2xl bg-emerald-100 border-3 border-emerald-500 text-emerald-950 text-center font-black text-2xl animate-bounce flex items-center justify-center gap-3">
-                  <CheckCircle2 className="w-8 h-8 text-emerald-700" />
-                  <span>{quizFeedback}</span>
+                <div className={`mb-8 p-5 rounded-2xl border-3 text-center font-black text-2xl flex items-center justify-center gap-3 ${
+                  quizFeedback.isCorrect 
+                    ? 'bg-emerald-100 border-emerald-500 text-emerald-950 animate-bounce' 
+                    : 'bg-amber-100 border-amber-500 text-amber-950 animate-encourage-wobble'
+                }`}>
+                  {quizFeedback.isCorrect ? (
+                    <CheckCircle2 className="w-8 h-8 text-emerald-700" />
+                  ) : (
+                    <HelpCircle className="w-8 h-8 text-amber-700" />
+                  )}
+                  <span>{quizFeedback.text}</span>
                 </div>
               )}
 
@@ -845,6 +867,16 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
               Level {currentDifficulty}
             </div>
           </div>
+
+          {aiError && (
+            <div
+              role="alert"
+              className="max-w-2xl mx-auto mb-6 p-4 rounded-2xl bg-red-50 border-2 border-red-300 text-red-800 font-semibold text-base flex items-center justify-center gap-3 shadow-sm"
+            >
+              <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
+              <span>{aiError}</span>
+            </div>
+          )}
 
           {/* Prompt Card */}
           <div className="bg-amber-50 rounded-[3rem] p-8 sm:p-12 border-[4px] border-amber-100 mb-10 text-center max-w-4xl mx-auto shadow-sm transition-all">

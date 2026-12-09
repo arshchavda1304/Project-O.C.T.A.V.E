@@ -15,12 +15,14 @@ import nodemailer from 'nodemailer';
 import crypto from 'crypto';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
+import fs from 'fs';
+import path from 'path';
 import { generateOtpEmail } from './emailTemplate.js';
 
 dotenv.config();
 
 const app = express();
-const PORT = process.env.OTP_SERVER_PORT || 4001;
+const PORT = process.env.PORT || process.env.OTP_SERVER_PORT || 4001;
 
 app.use(express.json());
 
@@ -28,7 +30,7 @@ app.use(express.json());
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Headers', 'Content-Type');
-  res.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
 });
@@ -158,8 +160,31 @@ app.post('/api/verify-portal-switch', (req, res) => {
 });
 
 
-// ── In-memory Patient Face storage (Phase 1) ────────────────────────────────
-let patientFaceRecords = [];
+// ── Persistent JSON storage (./server-data.json) ──────────────────────────
+const DATA_FILE = path.resolve('./server-data.json');
+
+function loadServerData() {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    }
+  } catch (err) {
+    console.error('Failed to read server-data.json:', err.message);
+  }
+  return { patientFaceRecords: [], homeCoordinates: null };
+}
+
+function saveServerData() {
+  try {
+    fs.writeFileSync(DATA_FILE, JSON.stringify({ patientFaceRecords, homeCoordinates }, null, 2));
+  } catch (err) {
+    console.error('Failed to save server-data.json:', err.message);
+  }
+}
+
+const initialData = loadServerData();
+let patientFaceRecords = Array.isArray(initialData.patientFaceRecords) ? initialData.patientFaceRecords : [];
+let homeCoordinates = initialData.homeCoordinates ?? null;
 
 // GET /api/patient-faces
 app.get('/api/patient-faces', (req, res) => {
@@ -173,6 +198,7 @@ app.post('/api/patient-faces', (req, res) => {
     return res.status(400).json({ success: false, message: 'Missing required fields.' });
   }
   patientFaceRecords.push({ id, descriptor, photoBase64, timestamp, isActive: !!isActive });
+  saveServerData();
   console.log(`📸 New patient face registered: ${id}`);
   return res.json({ success: true, message: 'Face record added.' });
 });
@@ -186,6 +212,7 @@ app.patch('/api/patient-faces/:id', (req, res) => {
     return res.status(404).json({ success: false, message: 'Record not found.' });
   }
   record.isActive = !!isActive;
+  saveServerData();
   console.log(`🔄 Patient face ${id} isActive set to ${!!isActive}`);
   return res.json({ success: true, message: 'Record updated.', record });
 });
@@ -194,12 +221,12 @@ app.patch('/api/patient-faces/:id', (req, res) => {
 app.delete('/api/patient-faces/:id', (req, res) => {
   const { id } = req.params;
   patientFaceRecords = patientFaceRecords.filter(r => r.id !== id);
+  saveServerData();
   console.log(`🗑️ Patient face ${id} deleted`);
   return res.json({ success: true, message: 'Record deleted.' });
 });
 
 // ── Wander Guard (Geofencing SOS) ──────────────────────────────────────────
-let homeCoordinates = null;
 
 // GET /api/wander-guard/home
 app.get('/api/wander-guard/home', (req, res) => {
@@ -213,6 +240,7 @@ app.post('/api/wander-guard/home', (req, res) => {
     return res.status(400).json({ success: false, message: 'Latitude and Longitude are required.' });
   }
   homeCoordinates = { lat, lng };
+  saveServerData();
   console.log(`📍 Home base updated: [${lat}, ${lng}]`);
   return res.json({ success: true, message: 'Home base updated successfully.', homeCoordinates });
 });
@@ -231,7 +259,7 @@ app.post('/api/wander-guard/sos', async (req, res) => {
     if (resend) {
       const data = await resend.emails.send({
         from: `Project O.C.T.A.V.E. Safety <onboarding@resend.dev>`,
-        to: "arshchavda13@gmail.com", // Send to Caregiver's actual email
+        to: req.body.caregiverEmail || process.env.SOS_RECIPIENT_EMAIL || "arshchavda13@gmail.com", // Send to Caregiver's actual email
         subject: `URGENT: Wander Alert`,
         text: `URGENT: Patient has wandered outside the 100-meter safe zone. Last known coordinates: ${currentLat}, ${currentLng}`,
         html: `<h2>🚨 URGENT: Wander Alert</h2><p>Patient has wandered outside the 100-meter safe zone.</p><p><strong>Last known coordinates:</strong> <a href="https://maps.google.com/?q=${currentLat},${currentLng}">${currentLat}, ${currentLng}</a></p><p>Time: ${new Date(timestamp || Date.now()).toLocaleString()}</p>`
@@ -245,7 +273,7 @@ app.post('/api/wander-guard/sos', async (req, res) => {
     } else {
       const info = await transporter.sendMail({
         from: `"Project O.C.T.A.V.E. Safety" <${process.env.SMTP_EMAIL}>`,
-        to: "arshchavda13@gmail.com",
+        to: req.body.caregiverEmail || process.env.SOS_RECIPIENT_EMAIL || "arshchavda13@gmail.com",
         subject: `URGENT: Wander Alert`,
         text: `URGENT: Patient has wandered outside the 100-meter safe zone. Last known coordinates: ${currentLat}, ${currentLng}`,
         html: `<h2>🚨 URGENT: Wander Alert</h2><p>Patient has wandered outside the 100-meter safe zone.</p><p><strong>Last known coordinates:</strong> <a href="https://maps.google.com/?q=${currentLat},${currentLng}">${currentLat}, ${currentLng}</a></p><p>Time: ${new Date(timestamp || Date.now()).toLocaleString()}</p>`
@@ -323,7 +351,7 @@ Expected JSON schema:
 
   try {
     const response = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
+      model: 'gemini-3.8-flash',
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -393,7 +421,7 @@ Return ONLY a valid JSON object matching exactly this schema: {"riskScore": numb
 
   try {
     const response = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
+      model: 'gemini-3.8-flash',
       contents: prompt,
       config: { responseMimeType: 'application/json' }
     });
@@ -401,7 +429,13 @@ Return ONLY a valid JSON object matching exactly this schema: {"riskScore": numb
     const prediction = JSON.parse(response.text);
     return res.json({ success: true, prediction });
   } catch (error) {
-    console.error('❌ Failed to predict wander risk:', error.message);
+    const errorStr = String(error.message || error);
+    if (error.status === 503 || errorStr.includes('503') || errorStr.includes('high demand')) {
+      // Quietly fall back if the free model is experiencing high demand, without spamming the console
+      console.log('⚠️ Wander Guard AI prediction skipped (High Model Demand). Operating safely on Hard Geofence Fallback.');
+    } else {
+      console.error('❌ Failed to predict wander risk:', errorStr);
+    }
     return res.json({ success: true, prediction: { riskScore: 0, isWandering: false, reason: "Fallback logic due to API failure" } });
   }
 });

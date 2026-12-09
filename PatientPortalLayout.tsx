@@ -24,7 +24,7 @@ interface PatientPortalLayoutProps {
   currentUser: UserAccount;
   currentPatient: Patient;
   familyPhotos: FamilyPhotoItem[];
-  onGameActivityCompleted: (moduleName: string) => void;
+  onGameActivityCompleted: (moduleName: string, isCorrect?: boolean) => void;
   onSignOut: () => void;
   onSwitchRole?: (newUser: UserAccount) => void;
 }
@@ -48,17 +48,24 @@ export const PatientPortalLayout: React.FC<PatientPortalLayoutProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const toggleMusic = () => {
-    if (audioRef.current) {
-      if (isMusicPlaying) {
-        audioRef.current.pause();
-      } else {
-        // Ensure volume cap
-        if (audioRef.current.volume > 0.5) {
-          audioRef.current.volume = 0.5;
-        }
-        audioRef.current.play().catch(err => console.log('Audio playback failed', err));
+    const audioEl = audioRef.current;
+    if (!audioEl) return;
+
+    if (!audioEl.paused) {
+      audioEl.pause();
+      setIsMusicPlaying(false);
+    } else {
+      // Ensure volume cap
+      if (audioEl.volume > 0.5) {
+        audioEl.volume = 0.5;
       }
-      setIsMusicPlaying(!isMusicPlaying);
+      audioEl
+        .play()
+        .then(() => setIsMusicPlaying(true))
+        .catch((err) => {
+          console.log('Audio playback failed', err);
+          setIsMusicPlaying(false);
+        });
     }
   };
 
@@ -225,7 +232,13 @@ export const PatientPortalLayout: React.FC<PatientPortalLayoutProps> = ({
       <VoiceControlLayer />
 
       {/* Background Audio */}
-      <audio ref={audioRef} src="/audio 2.wav" loop />
+      <audio
+        ref={audioRef}
+        src="/calm-music.wav"
+        loop
+        onPlay={() => setIsMusicPlaying(true)}
+        onPause={() => setIsMusicPlaying(false)}
+      />
 
       {/* Safety Pop-Up Modal */}
       {showVolumeWarning && (

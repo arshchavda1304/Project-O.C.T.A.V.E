@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { playPositiveChime } from './speech';
 import Webcam from 'react-webcam';
+const TypedWebcam = Webcam as unknown as React.ComponentType<any>;
 import * as faceapi from '@vladmandic/face-api';
 
 interface RoleToggleBarProps {
@@ -359,7 +360,7 @@ export const RoleToggleBar: React.FC<RoleToggleBarProps> = ({
                         Loading Security Models...
                       </div>
                     ) : (
-                      <Webcam
+                      <TypedWebcam
                         ref={webcamRef}
                         audio={false}
                         screenshotFormat="image/jpeg"
