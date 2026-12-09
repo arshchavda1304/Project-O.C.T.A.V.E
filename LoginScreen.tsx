@@ -60,18 +60,39 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     return () => clearInterval(timer);
   }, [resendCooldown]);
 
-  // Handle Demo Auto-fill
-  const handleDemoFill = (role: 'doctor' | 'caregiver' | 'patient') => {
-    if (role === 'doctor') {
-      setName('Dr. Pranab Baruah');
-      setEmail('dr.baruah@projectoctave.org');
-    } else if (role === 'caregiver') {
-      setName('Ananya Saikia');
-      setEmail('ananya@projectoctave.org');
-    } else {
-      setName('Bhaben Kalita');
-      setEmail('bhaben@projectoctave.org');
-    }
+  const DEMO_PROFILES: Record<'doctor' | 'caregiver' | 'patient', { name: string; email: string }> = {
+    doctor: { name: 'Dr. Pranab Baruah', email: 'dr.baruah@projectoctave.org' },
+    caregiver: { name: 'Ananya Saikia', email: 'ananya@projectoctave.org' },
+    patient: { name: 'Bhaben Kalita', email: 'bhaben@projectoctave.org' },
+  };
+
+  // Shared authentication completion used after OTP verification and 1-click demo login
+  const completeLogin = (userEmail: string, userName: string) => {
+    playPositiveChime();
+
+    const normalizedEmail = userEmail.trim().toLowerCase();
+    const existing = MOCK_ACCOUNTS.find(
+      (acc) => acc.email.toLowerCase() === normalizedEmail
+    );
+
+    const authenticatedUser: UserAccount = existing || {
+      id: `user-${Date.now()}`,
+      email: normalizedEmail,
+      name: userName.trim(),
+      role: 'patient',
+      password: '',
+      patientId: 'pat-1',
+    };
+
+    onLoginSuccess(authenticatedUser);
+  };
+
+  // Handle instant 1-click Quick Demo Profile login (bypasses OTP)
+  const handleDemoLogin = (role: 'doctor' | 'caregiver' | 'patient') => {
+    const profile = DEMO_PROFILES[role];
+    setErrorMessage(null);
+    setInfoMessage(null);
+    completeLogin(profile.email, profile.name);
   };
 
   // Stage 1: Send OTP
@@ -153,24 +174,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       const data = await response.json().catch(() => null);
 
       if (response.ok && data?.success) {
-        playPositiveChime();
-
-        // Check if an existing mock account matches this email
-        const existing = MOCK_ACCOUNTS.find(
-          (acc) => acc.email.toLowerCase() === email.trim().toLowerCase()
-        );
-
-        // If no mock account matches exactly, default to a patient role for demonstration
-        const authenticatedUser: UserAccount = existing || {
-          id: `user-${Date.now()}`,
-          email: email.trim().toLowerCase(),
-          name: name.trim(),
-          role: 'patient',
-          password: '',
-          patientId: 'pat-1',
-        };
-
-        onLoginSuccess(authenticatedUser);
+        completeLogin(email, name);
       } else {
         setErrorMessage(data?.message || 'Wrong OTP entered. Please check and try again.');
       }
@@ -379,21 +383,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   <div className="flex flex-wrap gap-3">
                     <button
                       type="button"
-                      onClick={() => handleDemoFill('doctor')}
+                      onClick={() => handleDemoLogin('doctor')}
                       className="inline-flex items-center gap-2 px-4 py-2 bg-[#F3F4F6] hover:bg-[#E5E7EB] rounded-full text-xs font-bold text-slate-700 transition-colors"
                     >
                       <Stethoscope className="w-4 h-4 text-[#0D5235]" /> Dr. Baruah (Doctor)
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDemoFill('caregiver')}
+                      onClick={() => handleDemoLogin('caregiver')}
                       className="inline-flex items-center gap-2 px-4 py-2 bg-[#F3F4F6] hover:bg-[#E5E7EB] rounded-full text-xs font-bold text-slate-700 transition-colors"
                     >
                       <HeartHandshake className="w-4 h-4 text-[#D97706]" /> Ananya (Caregiver)
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDemoFill('patient')}
+                      onClick={() => handleDemoLogin('patient')}
                       className="inline-flex items-center gap-2 px-4 py-2 bg-[#F3F4F6] hover:bg-[#E5E7EB] rounded-full text-xs font-bold text-slate-700 transition-colors"
                     >
                       <Gamepad2 className="w-4 h-4 text-[#D97706]" /> Bhaben (Elder)
